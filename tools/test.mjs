@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const core=html.split('/*CORE-BEGIN*/')[1].split('/*CORE-END*/')[0];
-const {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT}=
-  Function(core+'\nreturn {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT}')();
+const {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,approachProgress,passengerCount,greeting,stories,closeTravel,windowPos,trainLength,motionEvents,S,speedAt}=
+  Function(core+'\nreturn {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,approachProgress,passengerCount,greeting,stories,closeTravel,windowPos,trainLength,motionEvents,S,speedAt}')();
 const sh=findPlace('Asia/Shanghai'), midnight=Date.parse('2026-12-31T16:00:00Z');
 assert.equal(sh.cn,'上海');
 assert.equal(newYearInstant(sh.tz,2027),midnight);
@@ -57,4 +57,68 @@ assert.equal(countdownCue(-.5).gather,1);
 assert.equal(BLACKOUT,-.32);
 for(const t of [-.321,-.32,-.001,0])assert.equal(countdownCue(t).black,t>=-.32&&t<0);
 assert.equal(search('zzzzzzz').length,0);
+for(const year of [2027,2028,2032]){
+  const depart=Date.UTC(year-1,11,22),first=Date.UTC(year-1,11,31,10),last=Date.UTC(year,0,1,12);
+  const stops=route(year,sh),events=motionEvents(year,stops);
+  for(const [ms,name] of [[depart-1,'returning'],[depart,'approach'],[first-1,'approach'],[first,'running'],[last-1,'running'],[last,'done'],[Date.UTC(year,0,8),'returning']])
+    assert.equal(phase(ms,year),name);
+  assert.equal(approachProgress(depart,year),0);
+  assert.equal(approachProgress((depart+first)/2,year),.5);
+  assert.equal(approachProgress(first,year),1);
+  assert.equal(speedAt(depart,events),0);
+  assert.equal(speedAt(depart+12000,events),90);
+  for(const s of stops){
+    assert.equal(speedAt(s.instant,events),0);
+    const restart=s.mine?38000:14000;
+    assert.equal(speedAt(s.instant+restart,events),0);
+    assert.equal(speedAt(s.instant+restart+12000,events),90);
+    assert.equal(S(s.instant,events),S(s.instant+restart,events));
+  }
+  assert.equal(stops[1].instant-stops[0].instant,900000);
+  assert.equal(speedAt(first+450000,events),90);
+  for(const [at,b,h,r] of events){
+    for(const offset of [-b,0,h,h+r]){
+      const t=at+offset*1000;
+      const d=S(t+1,events)-S(t-1,events);
+      assert.ok(d>=-.0001&&d<=.181,'motion discontinuity '+d);
+    }
+  }
+  let previous=0;
+  for(let t=first-26000;t<=last+30000;t+=1000){
+    const d=S(t,events);
+    assert.ok(d>=previous-.0001);previous=d;
+  }
+  const jan8=Date.UTC(year,0,8);
+  assert.equal(S(jan8,events),S(jan8,motionEvents(year+1,route(year+1,sh))));
+  const full=passengerCount(stops.length);
+  assert.equal(passengerCount(0),full/2);
+  for(let j=1;j<=stops.length;j++)assert.ok(passengerCount(j)>passengerCount(j-1));
+  assert.equal(passengerCount(90),full);
+}
+assert.equal(greeting(9.999),null);
+assert.equal(greeting(10).lang,'en');
+assert.equal(greeting(11.899).lang,'en');
+assert.equal(greeting(11.9).lang,'ja');
+assert.equal(greeting(15.7).lang,'ar');
+assert.equal(greeting(29.999).lang,'tr');
+assert.deepEqual(greeting(29.999).companion,['id','Selamat Tahun Baru']);
+assert.equal(new Set(stories.flat()).size,18);
+for(const lineup of stories)assert.equal(new Set(lineup).size,12);
+for(const span of [4.45,844/(390*.46),1.65]){
+  const travel=t=>closeTravel(t,span,span<2);
+  assert.equal(travel(8),0);
+  assert.ok(travel(33)>span+trainLength);
+  const dwell=new Array(12).fill(0);
+  for(let k=800;k<3300;k++){
+    const d=travel(k/100);
+    assert.ok(d<travel((k+1)/100));
+    for(let j=0;j<12;j++){
+      const left=span+windowPos(j)-d;
+      if(left+.95>0&&left+.05<span)dwell[j]++;
+    }
+  }
+  if(span>4)assert.ok(Math.min(...dwell)>=600,JSON.stringify(dwell));
+  assert.ok(travel(28)-travel(11)>=8);
+}
+assert.equal(greeting(30),null);
 console.log('All tests passed');

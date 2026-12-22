@@ -1,5 +1,6 @@
 """Headless Edge storyboard and uncapped 1080p frame timing. Run from any directory."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import subprocess
@@ -18,11 +19,15 @@ SIZES = {'desktop': (1280, 720), 'mobile': (390, 844)}
 ARGS = ['--mute-audio', '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist',
         '--disable-frame-rate-limit', '--disable-gpu-vsync']
 ZERO = datetime(2026, 12, 31, 16, tzinfo=timezone.utc)
-TIMES = [-50, -30, -20, -9.4, -6.4, -5, -2.4, -1.4, -.9, -.5, -.2,
-         .15, .5, 1, 2, 2.5, 4, 4.6, 6.5, 15, 24, 36]
+TIMES = [-55, -50, -30, -20, -9.4, -6.4, -5, -2.4, -1.4, -.9, -.5, -.2,
+         .15, .5, 1, 2, 2.5, 4, 4.6, 6.5, 9, 12, 15, 16, 20, 24, 25, 29, 34, 36]
 CASES = [('choose', '2026-12-22'), ('search', '2026-12-22'),
          ('waiting', '2026-12-22'), ('route', '2026-12-31T12:30:00Z'),
-         ('tokyo', '2026-12-31T15:00:01Z')]
+         ('tokyo', '2026-12-31T15:00:01Z'),
+         ('approach', '2026-12-22T08:00:00Z'), ('approach2', '2026-12-22T08:00:02Z'),
+         ('approach4', '2026-12-22T08:00:04Z'), ('before-stop', '2026-12-31T14:59:50Z'),
+         ('at-stop', '2026-12-31T15:00:03Z'), ('after-stop', '2026-12-31T15:00:20Z'),
+         ('running', '2026-12-31T13:45:00Z')]
 CASES += [(f'T{sec:+g}', (ZERO + timedelta(seconds=sec)).isoformat()) for sec in TIMES]
 CASES += [('arrived', '2027-01-02T00:00:00Z')]
 
@@ -41,9 +46,14 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
 
 
-def jobs(base, kinds, cover):
+def jobs(base, kinds, cover, people):
+    if people:
+        for name, width, height in [('people', 1500, 1824), ('people-small', 820, 410)]:
+            yield dict(name=name, width=width, height=height, url=base + 'mute&freeze&now=2026-12-22',
+                       path=str(OUT / f'{name}.png'))
+        return
     if cover:
-        params = dict(now=(ZERO + timedelta(seconds=8.36)).isoformat(), mute='', freeze='',
+        params = dict(now=(ZERO + timedelta(seconds=15.32)).isoformat(), mute='', freeze='',
                       q='high', place='Asia/Shanghai')
         yield dict(name='cover', width=1200, height=630, url=base + urlencode(params),
                    path=str(ROOT / 'cover.png'))
@@ -56,9 +66,11 @@ def jobs(base, kinds, cover):
                 params['place'] = 'Asia/Shanghai'
             yield dict(name=name, url=base + urlencode(params), width=width, height=height,
                        path=str(OUT / f'{kind}-{name}.png'))
-    if 'desktop' in kinds:
-        yield dict(name='performance', width=1920, height=1080,
-                   url=base + 'place=Asia/Shanghai&mute&now=2026-12-20T15:10:00Z')
+    for kind in kinds:
+        width, height, dpr = (1920, 1080, 1) if kind == 'desktop' else (390, 844, 2)
+        for name, date in [('wait', '2026-12-22T08:00:00Z'), ('windows', '2026-12-31T16:00:15Z')]:
+            yield dict(name=f'perf-{kind}-{name}', width=width, height=height, dpr=dpr,
+                       url=base + 'place=Asia/Shanghai&mute&q=high&now=' + date)
 
 
 def run_python(cases):
@@ -71,7 +83,7 @@ def run_python(cases):
 
     with sync_playwright() as p:
         browser = p.chromium.launch(channel='msedge', headless=True, args=ARGS)
-        page = browser.new_page()
+        page = browser.new_page(device_scale_factor=cases[0].get('dpr', 1))
         page.on('pageerror', report)
         page.on('console', lambda m: report(m.text) if m.type == 'error' else None)
         for job in cases:
@@ -87,11 +99,13 @@ def run_python(cases):
                     item['url'] = (ROOT / 'index.html').as_uri() + '?' + item['url'].split('?')[1]
                 page.goto(job['url'])
             page.wait_for_function('window.__ready === true', timeout=15000)
+            if job['name'].startswith('people'):
+                page.evaluate('(small) => peopleGuide(small)', job['name'] == 'people-small')
             if job['name'] == 'search':
                 page.locator('#query').fill('日本')
-            if job['name'] == 'performance':
+            if job['name'].startswith('perf-'):
                 page.wait_for_function('window.__stats.medianMs > 0', timeout=15000)
-                print('1080p', page.evaluate('window.__stats'))
+                print(job['name'], page.evaluate('window.__stats'))
             else:
                 page.screenshot(path=job['path'])
         browser.close()
@@ -106,7 +120,7 @@ const {cases,args}=JSON.parse(require('fs').readFileSync(0,'utf8'));
 (async()=>{
  const b=await chromium.launch({channel:'msedge',headless:true,args});
  try{
-  const p=await b.newPage();
+  const p=await b.newPage({deviceScaleFactor:cases[0].dpr||1});
   const error=m=>{console.error(m);process.exitCode=1};
   p.on('pageerror',error);
   p.on('console',m=>{if(m.type()==='error')error(m.text())});
@@ -119,10 +133,11 @@ const {cases,args}=JSON.parse(require('fs').readFileSync(0,'utf8'));
     console.log('Loopback unavailable, loading local HTML');local=true;await p.waitForTimeout(250);await p.goto(file);
    }
    await p.waitForFunction(()=>window.__ready===true,null,{timeout:15000});
+   if(name.startsWith('people'))await p.evaluate(small=>peopleGuide(small),name==='people-small');
    if(name==='search')await p.locator('#query').fill('日本');
-   if(name==='performance'){
+   if(name.startsWith('perf-')){
     await p.waitForFunction(()=>window.__stats.medianMs>0,null,{timeout:15000});
-    console.log('1080p',await p.evaluate(()=>window.__stats));
+    console.log(name,await p.evaluate(()=>window.__stats));
    }else await p.screenshot({path});
   }
  }finally{await b.close()}
@@ -155,30 +170,43 @@ def sheet(kind):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', choices=['cover'], nargs='?', help='generate only cover.png')
+    parser.add_argument('target', choices=['cover', 'people'], nargs='?', help='generate the cover or both passenger guides')
     parser.add_argument('--only', choices=SIZES, help='capture just one viewport and its sheet')
     options = parser.parse_args()
     cover = options.target == 'cover'
-    if cover and options.only:
-        parser.error('cover and --only cannot be combined')
+    people = options.target == 'people'
+    if options.target and options.only:
+        parser.error('use --only with storyboard shots')
     kinds = [options.only] if options.only else list(SIZES)
     if not cover:
         OUT.mkdir(exist_ok=True)
     with ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=ROOT)) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        cases = list(jobs(f'http://127.0.0.1:{server.server_port}/index.html?', kinds, cover))
+        cases = list(jobs(f'http://127.0.0.1:{server.server_port}/index.html?', kinds, cover, people))
         try:
             import playwright.sync_api  # noqa: F401
+            capture = run_python
         except ModuleNotFoundError:
             print('Python Playwright unavailable, using installed Node Playwright', flush=True)
             env = os.environ.copy()
             modules = Path.home() / '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules'
             if modules.is_dir():
                 env.setdefault('NODE_PATH', str(modules))
-            status = subprocess.run(['node', '-e', NODE], env=env, cwd=ROOT, input=json.dumps(
-                dict(cases=cases, args=ARGS)), encoding='utf-8').returncode
+
+            def capture(batch):
+                return subprocess.run(['node', '-e', NODE], env=env, cwd=ROOT, input=json.dumps(
+                    dict(cases=batch, args=ARGS)), encoding='utf-8').returncode
+
+        if options.target:
+            status = capture(cases)
         else:
-            status = run_python(cases)
+            batches = [[job for job in cases if Path(job.get('path', '')).name.startswith(k + '-')]
+                       for k in kinds]
+            with ThreadPoolExecutor(max_workers=len(batches)) as pool:
+                status = sum(pool.map(capture, batches))
+            # Time each viewport alone, with its requested DPR.
+            for kind in kinds:
+                status |= capture([job for job in cases if job['name'].startswith('perf-' + kind)])
         server.shutdown()
     if status:
         return 1
@@ -192,6 +220,8 @@ def main():
         size = path.stat().st_size
         print(path, size, 'bytes')
         return int(size >= 900_000)
+    if people:
+        return 0
     return int(any([sheet(kind) for kind in kinds]))
 
 
