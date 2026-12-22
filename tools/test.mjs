@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const core=html.split('/*CORE-BEGIN*/')[1].split('/*CORE-END*/')[0];
-const {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,approachProgress,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}=
-  Function(core+'\nreturn {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,approachProgress,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}')();
+const {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,longitude,stationLongitude,wrapDegrees,launchAt,firstAt,endAt,launchDate,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}=
+  Function(core+'\nreturn {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,longitude,stationLongitude,wrapDegrees,launchAt,firstAt,endAt,launchDate,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}')();
 const sh=findPlace('Asia/Shanghai'), midnight=Date.parse('2026-12-31T16:00:00Z');
 assert.equal(sh.cn,'上海');
 assert.equal(newYearInstant(sh.tz,2027),midnight);
@@ -58,14 +58,25 @@ assert.equal(BLACKOUT,-.32);
 for(const t of [-.321,-.32,-.001,0])assert.equal(countdownCue(t).black,t>=-.32&&t<0);
 assert.equal(search('zzzzzzz').length,0);
 for(const year of [2027,2028,2032]){
-  const depart=Date.UTC(year-1,11,31),first=Date.UTC(year-1,11,31,10),last=Date.UTC(year,0,1,12);
+  const depart=Date.UTC(year-1,11,30,10),first=Date.UTC(year-1,11,31,10),last=Date.UTC(year,0,1,12);
   const stops=route(year,sh),events=motionEvents(year,stops);
-  for(const [ms,name] of [[depart-1,'parked'],[depart,'approach'],[first-1,'approach'],[first,'running'],[last-1,'running'],[last,'done']])
+  for(const [ms,name] of [[depart-1,'parked'],[depart,'lap'],[first-1,'lap'],[first,'running'],[last-1,'running'],[last,'done']])
     assert.equal(phase(ms,year),name);
-  assert.equal(approachProgress(depart,year),0);
-  assert.equal(approachProgress((depart+first)/2,year),.5);
-  assert.equal(approachProgress(first,year),1);
-  assert.equal(first-depart,10*3600000);
+  assert.equal(launchAt(year),depart);
+  assert.equal(firstAt(year),first);
+  assert.equal(endAt(year),last);
+  assert.equal(first-depart,24*3600000);
+  assert.equal(last-first,26*3600000);
+  assert.equal(longitude(depart-5000,year),-150);
+  assert.equal(longitude(depart,year)-longitude(first,year),360);
+  assert.equal(longitude(last,year),-900);
+  assert.equal(longitude(last+1000,year),-900);
+  for(let ms=depart;ms<last;ms+=60000)
+    assert.equal(longitude(ms,year)-longitude(ms+60000,year),.25);
+  for(const s of stops)assert.equal(wrapDegrees(longitude(s.instant,year)),stationLongitude(s.offset));
+  for(const [offset,deg] of [[14,-150],[12,180],[8,120],[0,0],[-12,180]])assert.equal(stationLongitude(offset),deg);
+  for(const [city,date] of [['Shanghai','12月30日 18:00'],['Los Angeles','12月30日 02:00'],['Kiritimati','12月31日 00:00']])
+    assert.equal(launchDate(findPlace(city).tz,year),date);
   assert.equal(phase(Date.UTC(year,0,8),year+1),'parked');
   assert.equal(speedAt(depart-1,events),0);
   assert.equal(S(depart-40000000,events),S(depart,events));
@@ -75,9 +86,10 @@ for(const year of [2027,2028,2032]){
     assert.equal(speedAt(s.instant,events),0);
     const restart=s.mine?13000:14000;
     assert.equal(speedAt(s.instant+restart,events),0);
-    assert.equal(speedAt(s.instant+restart+12000,events),90);
+    assert.equal(speedAt(s.instant+restart+12000,events),s.instant===last?0:90);
     assert.equal(S(s.instant,events),S(s.instant+restart,events));
   }
+  assert.equal(S(last+86400000,events),S(last,events));
   assert.equal(stops[1].instant-stops[0].instant,900000);
   assert.equal(speedAt(first+450000,events),90);
   for(const [at,b,h,r] of events){
@@ -112,8 +124,16 @@ for(const year of [2027,2028,2032]){
   assert.equal(previewBlocked(own-95001,own,year),false);
   assert.equal(previewBlocked(own-95000,own,year),true);
   assert.equal(previewBlocked(own+38000,own,year),false);
-  assert.equal(previewBlocked(last-20001,own,year),false);
-  assert.equal(previewBlocked(last-20000,own,year),true);
+  assert.equal(previewBlocked(last-30001,own,year),false);
+  assert.equal(previewBlocked(last-30000,own,year),true);
+  assert.equal(previewBlocked(depart-15001,own,year),false);
+  assert.equal(previewBlocked(depart-15000,own,year),true);
+  assert.equal(previewBlocked(depart+8999,own,year),true);
+  assert.equal(previewBlocked(depart+9000,own,year),false);
+  assert.equal(previewBlocked(last+59999,own,year),true);
+  assert.equal(previewBlocked(last+60000,own,year),false);
+  assert.equal(previewBlocked(last+60000,last,year),true);
+  assert.equal(previewBlocked(last+94000,last,year),false);
 }
 const seen=new Set();
 for(const c of cities){

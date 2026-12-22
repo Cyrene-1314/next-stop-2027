@@ -19,20 +19,73 @@ SIZES = {'desktop': (1280, 720), 'mobile': (390, 844)}
 ARGS = ['--mute-audio', '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist',
         '--disable-frame-rate-limit', '--disable-gpu-vsync']
 ZERO = datetime(2026, 12, 31, 16, tzinfo=timezone.utc)
-TIMES = [-78, *range(-72, -41, 2), -41, -34, -26, -20, -18, -12, -9.4, -7.4, -6.4, -5,
+TIMES = [-78, *range(-72, -53, 2), *(round(-53 + i * .4, 1) for i in range(11)),
+         *range(-48, -41, 2), -41, -34, -26, -20, -18, -12, -9.4, -7.4, -6.4, -5,
          -2.4, -1.4, -.9, -.65, -.5, -.2, .15, .3, .5, 1, 2, 2.5, 4, 4.6, 6.5, 7, 8, 9,
          11, 12, 15, 16, 20, 24, 25, 29, 31, 34, 36, 37]
 CASES = [('choose', '2026-12-22'), ('search', '2026-12-22'),
-         ('waiting', '2026-12-22'), ('inspection', '2026-12-30T23:55:00Z'),
-         ('launch', '2026-12-31T00:00:10Z'), ('route', '2026-12-31T12:30:00Z'),
-         ('approach', '2026-12-31T08:00:00Z'), ('approach2', '2026-12-31T08:00:02Z'),
-         ('approach4', '2026-12-31T08:00:04Z'), ('before-stop', '2026-12-31T14:59:50Z'),
+         ('waiting', '2026-12-22'), ('inspection', '2026-12-30T09:55:00Z'),
+         ('launch', '2026-12-30T10:00:10Z'), ('route', '2026-12-31T12:30:00Z'),
+         ('lap', '2026-12-31T08:00:00Z'), ('lap2', '2026-12-31T08:00:02Z'),
+         ('lap4', '2026-12-31T08:00:04Z'), ('before-stop', '2026-12-31T14:59:50Z'),
          ('at-stop', '2026-12-31T15:00:04Z'), ('after-stop', '2026-12-31T15:00:20Z'),
          ('running', '2026-12-31T23:00:00Z')]
 CASES += [(f'T{sec:+g}', (ZERO + timedelta(seconds=sec)).isoformat()) for sec in TIMES]
 CASES += [(f'last+{s}', (datetime(2027, 1, 1, 12, tzinfo=timezone.utc) + timedelta(seconds=s)).isoformat())
           for s in (20, 35, 70)]
 CASES += [('arrived', '2027-01-03T00:00:00Z')]
+
+
+def globe_jobs(base, kinds):
+    start = datetime(2026, 12, 30, 10, tzinfo=timezone.utc)
+    end = datetime(2027, 1, 1, 12, tzinfo=timezone.utc)
+    parked = datetime(2026, 12, 22, tzinfo=timezone.utc)
+    lap = start + timedelta(hours=12)
+    running = ZERO + timedelta(hours=5, minutes=17)
+    frames = [('parked', parked), ('pick', parked), ('mini', running)]
+    frames += [(f'zoom-{n / 10:.1f}', running) for n in [*range(0, 22, 3), 22]]
+    frames += [(f'launch{s:+}', start + timedelta(seconds=s)) for s in (-3, 1, 3, 5, 7, 9)]
+    frames += [('lap', lap), ('running', running)]
+    frames += [(f'E{s:+}', end + timedelta(seconds=s)) for s in (-10, 2, 6, 9, 13, 18, 25, 35, 50, 70)]
+    frames += [('jan3', datetime(2027, 1, 3, tzinfo=timezone.utc))]
+    for kind in kinds:
+        width, height = SIZES[kind]
+        for label, stamp in frames:
+            params = dict(now=stamp.isoformat(), mute='', freeze='', q='high')
+            if label != 'pick':
+                params['place'] = 'Asia/Shanghai'
+            name = f'globe-{kind}-{label}'
+            yield dict(name=name, label=label, width=width, height=height,
+                       url=base + urlencode(params), path=str(OUT / (name + '.png')))
+
+
+# Seek the same camera flight as a click, keeping the simulation clock frozen.
+SEEK = """elapsed => {
+    const at=clockView()-elapsed;
+    flight={at, from:0, to:1};choice=1;render();
+    if (elapsed>0 && !zoom) throw Error('Camera failed to move');
+}"""
+
+
+CHECK_SKY = """() => {
+    const boxes=wordHits.slice(0,lettering.length);
+    if(boxes.length!==lettering.length || !burstWords.every(Boolean))
+        throw Error('Missing greeting or firework destination');
+    for(const [i,a] of boxes.entries()){
+        if(a.x-a.w/2<0||a.x+a.w/2>W||a.y-a.h/2<0||a.y+a.h/2>H)
+            throw Error('Out of bounds: '+a.item.text);
+        for(const b of boxes.slice(0,i))
+            if(Math.abs(a.x-b.x)<(a.w+b.w)/2&&Math.abs(a.y-b.y)<(a.h+b.h)/2)
+                throw Error('Overlapping greetings: '+a.item.text+' / '+b.item.text);
+    }
+    const cv=document.createElement('canvas');cv.width=90;cv.height=94;
+    const g=cv.getContext('2d',{willReadFrequently:true});
+    g.font=lettering[0].tile.getContext('2d').font;
+    const signature=ch=>{g.clearRect(0,0,90,94);g.fillText(ch,10,64);return cv.toDataURL()};
+    const missing=new Set([0x378,0xffff,0x10ffff].map(n=>signature(String.fromCodePoint(n))));
+    for(const ch of new Set(lettering.map(w=>w.item.text).join('')))
+        if(!/[\\p{M}\\p{Z}]/u.test(ch)&&missing.has(signature(ch)))throw Error('Missing glyph '+ch);
+}"""
 
 
 def station_jobs(base):
@@ -92,7 +145,8 @@ def jobs(base, kinds, cover, people):
                        path=str(OUT / f'{kind}-{name}.png'))
     for kind in kinds:
         width, height, dpr = (1920, 1080, 1) if kind == 'desktop' else (390, 844, 2)
-        for name, date in [('wait', '2026-12-31T08:00:00Z'), ('platform', '2026-12-31T15:59:40Z'), ('windows', '2026-12-31T16:00:15Z')]:
+        for name, date in [('wait', '2026-12-31T08:00:00Z'), ('platform', '2026-12-31T15:59:40Z'), ('windows', '2026-12-31T16:00:15Z'), ('globe', '2026-12-22'),
+                           ('galaxy', '2027-01-01T12:00:14Z')]:
             yield dict(name=f'perf-{kind}-{name}', width=width, height=height, dpr=dpr,
                        url=base + 'place=Asia/Shanghai&mute&q=high&now=' + date)
 
@@ -123,6 +177,10 @@ def run_python(cases):
                     item['url'] = (ROOT / 'index.html').as_uri() + '?' + item['url'].split('?')[1]
                 page.goto(job['url'])
             page.wait_for_function('window.__ready === true', timeout=15000)
+            if job['name'].endswith('-E+50'):
+                page.evaluate(CHECK_SKY)
+            if '-zoom-' in job['name']:
+                page.evaluate(SEEK, round(float(job['name'].split('-zoom-')[1]) * 1000))
             if job['name'].startswith('people'):
                 page.evaluate('(small) => peopleGuide(small)', job['name'] == 'people-small')
             if job['name'] == 'search':
@@ -131,7 +189,10 @@ def run_python(cases):
                 page.wait_for_function('window.__stats.medianMs > 0', timeout=15000)
                 print(job['name'], page.evaluate('window.__stats'))
             else:
-                page.screenshot(path=job['path'])
+                if job['name'].endswith('-mini'):
+                    page.locator('#mini').screenshot(path=job['path'])
+                else:
+                    page.screenshot(path=job['path'])
         browser.close()
     return int(bool(errors))
 
@@ -140,7 +201,7 @@ def run_python(cases):
 # runner still serves the same HTML, supplies every case and builds both sheets.
 NODE = r"""
 const {chromium}=require('playwright');
-const {cases,args}=JSON.parse(require('fs').readFileSync(0,'utf8'));
+const {cases,args,seek,checkSky}=JSON.parse(require('fs').readFileSync(0,'utf8'));
 (async()=>{
  const b=await chromium.launch({channel:'msedge',headless:true,args});
  try{
@@ -157,12 +218,15 @@ const {cases,args}=JSON.parse(require('fs').readFileSync(0,'utf8'));
     console.log('Loopback unavailable, loading local HTML');local=true;await p.waitForTimeout(250);await p.goto(file);
    }
    await p.waitForFunction(()=>window.__ready===true,null,{timeout:15000});
+   if(name.endsWith('-E+50'))await p.evaluate('('+checkSky+')()');
+   if(name.includes('-zoom-'))await p.evaluate('('+seek+')('+Math.round(Number(name.split('-zoom-')[1])*1000)+')');
    if(name.startsWith('people'))await p.evaluate(small=>peopleGuide(small),name==='people-small');
    if(name==='search')await p.locator('#query').fill('日本');
    if(name.startsWith('perf-')){
     await p.waitForFunction(()=>window.__stats.medianMs>0,null,{timeout:15000});
     console.log(name,await p.evaluate(()=>window.__stats));
-   }else await p.screenshot({path});
+   }else if(name.endsWith('-mini'))await p.locator('#mini').screenshot({path});
+   else await p.screenshot({path});
   }
  }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
@@ -172,7 +236,7 @@ const {cases,args}=JSON.parse(require('fs').readFileSync(0,'utf8'));
 def sheet(kind, cases=None):
     width, height, cols = (420, 236, 4) if kind == 'desktop' else (234, 506, 7)
     if cases:
-        width, height, cols = 448, 252, 5
+        width, height, cols = (216, 468, 6) if kind == 'globe-mobile' else (448, 252, 5)
         entries = [(job['label'], job['path']) for job in cases]
     else:
         entries = [(name, OUT / f'{kind}-{name}.png') for name, _ in CASES]
@@ -186,7 +250,12 @@ def sheet(kind, cases=None):
     for index, (name, path) in enumerate(entries):
         x, y = index % cols * width, index // cols * pitch
         with Image.open(path) as im:
-            canvas.paste(im.resize((width, height), Image.Resampling.LANCZOS), (x, y + 28))
+            if name == 'mini':
+                side = min(width, height)
+                canvas.paste(im.resize((side, side), Image.Resampling.LANCZOS),
+                             (x + (width - side) // 2, y + 28 + (height - side) // 2))
+            else:
+                canvas.paste(im.resize((width, height), Image.Resampling.LANCZOS), (x, y + 28))
             if name == 'T-0.2' and im.convert('RGB').getbbox():
                 print(f'{kind}: blackout is not black')
                 return 1
@@ -199,12 +268,12 @@ def sheet(kind, cases=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', choices=['cover', 'people', 'stations'], nargs='?', help='generate the cover, passenger guides, or station sheets')
+    parser.add_argument('target', choices=['cover', 'people', 'stations', 'globe'], nargs='?', help='generate the cover, passenger guides, station or globe sheets')
     parser.add_argument('--only', choices=SIZES, help='capture just one viewport and its sheet')
     options = parser.parse_args()
     cover = options.target == 'cover'
     people = options.target == 'people'
-    if options.target and options.only:
+    if options.target not in (None, 'globe') and options.only:
         parser.error('use --only with storyboard shots')
     kinds = [options.only] if options.only else list(SIZES)
     if not cover:
@@ -213,7 +282,9 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         base = f'http://127.0.0.1:{server.server_port}/index.html?'
         stations = options.target == 'stations'
-        cases = list(station_jobs(base) if stations else jobs(base, kinds, cover, people))
+        globe = options.target == 'globe'
+        cases = list(globe_jobs(base, kinds) if globe else
+                     station_jobs(base) if stations else jobs(base, kinds, cover, people))
         try:
             import playwright.sync_api  # noqa: F401
             capture = run_python
@@ -226,9 +297,9 @@ def main():
 
             def capture(batch):
                 return subprocess.run(['node', '-e', NODE], env=env, cwd=ROOT, input=json.dumps(
-                    dict(cases=batch, args=ARGS)), encoding='utf-8').returncode
+                    dict(cases=batch, args=ARGS, seek=SEEK, checkSky=CHECK_SKY)), encoding='utf-8').returncode
 
-        if stations:
+        if stations or globe:
             with ThreadPoolExecutor(max_workers=4) as pool:
                 status = sum(pool.map(capture, [cases[i::4] for i in range(4)]))
         elif options.target:
@@ -257,6 +328,9 @@ def main():
         return int(size >= 900_000)
     if people:
         return 0
+    if globe:
+        return int(any([sheet('globe-' + k, [job for job in cases if job['name'].startswith('globe-' + k)])
+                        for k in kinds]))
     if stations:
         return int(any([sheet('stations-' + tag, [job for job in cases if job['name'].startswith('station-' + tag)])
                         for tag in ('a', 'b')]))
