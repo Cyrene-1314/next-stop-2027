@@ -22,7 +22,7 @@ ZERO = datetime(2026, 12, 31, 16, tzinfo=timezone.utc)
 TIMES = [-78, *range(-72, -53, 2), *(round(-53 + i * .4, 1) for i in range(11)),
          *range(-48, -41, 2), -41, -34, -26, -20, -18, -12, -9.4, -7.4, -6.4, -5,
          -2.4, -1.4, -.9, -.65, -.5, -.2, .15, .3, .5, 1, 2, 2.5, 4, 4.6, 6.5, 7, 8, 9,
-         11, 12, 15, 16, 20, 24, 25, 29, 31, 34, 36, 37]
+         11, 12, 15, 16, 20, 24, 25, 29, 31, 34, 36, 37, 38, 40, 42, 44]
 CASES = [('choose', '2026-12-22'), ('search', '2026-12-22'),
          ('waiting', '2026-12-22'), ('inspection', '2026-12-30T09:55:00Z'),
          ('launch', '2026-12-30T10:00:10Z'), ('route', '2026-12-31T12:30:00Z'),
@@ -34,6 +34,45 @@ CASES += [(f'T{sec:+g}', (ZERO + timedelta(seconds=sec)).isoformat()) for sec in
 CASES += [(f'last+{s}', (datetime(2027, 1, 1, 12, tzinfo=timezone.utc) + timedelta(seconds=s)).isoformat())
           for s in (20, 35, 70)]
 CASES += [('arrived', '2027-01-03T00:00:00Z')]
+
+
+def scenery_jobs(base):
+    midnight = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    script = """
+    const core=require('fs').readFileSync('index.html','utf8').split('/*CORE-BEGIN*/')[1].split('/*CORE-END*/')[0];
+    console.log(JSON.stringify(Function(core+';return sceneryNames')()));
+    """
+    titles = json.loads(subprocess.check_output(['node', '-e', script], cwd=ROOT, encoding='utf8'))
+    frames = []
+    for z in range(14, -13, -1):
+        stamp = midnight - timedelta(hours=z, minutes=2)
+        frames.append(('scenery', f'UTC{z:+}', stamp, 'London'))
+        if z in (14, 12, 9, 8, 3, 0, -4, -9, -11):
+            frames.append(('scenery-mobile', f'UTC{z:+}', stamp, 'London'))
+    # Anchorage to the Marquesas and the return from Shanghai's own show.
+    for i in range(10):
+        frames.append(('sweep', f'pass-{i}', midnight + timedelta(hours=9, seconds=20+i), 'Shanghai'))
+    for i in range(10):
+        frames.append(('sweep', f'local-{i}', ZERO + timedelta(seconds=34+i), 'Shanghai'))
+    for label in ('far', 'mid', 'near'):
+        frames.append(('detail', label, ZERO + timedelta(hours=5, minutes=37, seconds=1), 'Shanghai'))
+    for group, label, stamp, place in frames:
+        kind = 'mobile' if group.endswith('mobile') else 'desktop'
+        width, height = SIZES[kind]
+        name = group + '-' + label
+        if label.startswith('UTC'):
+            label += '   ' + titles[14 - int(label[3:])]
+        params = dict(now=stamp.isoformat(), mute='', freeze='', q='high', place=place)
+        yield dict(name=name, group=group, label=label, width=width, height=height,
+                   url=base + urlencode(params), path=str(OUT / (name + '.png')))
+
+
+DETAIL = """name => {
+    moveView(1);
+    const requested={far:1,mid:2.1,near:MAX_DETAIL}[name.split('-')[1]];
+    focusAt(requested);
+    if (detail!==requested || zoom!==1) throw Error('Unexpected globe focus');
+}"""
 
 
 def globe_jobs(base, kinds):
@@ -146,7 +185,8 @@ def jobs(base, kinds, cover, people):
     for kind in kinds:
         width, height, dpr = (1920, 1080, 1) if kind == 'desktop' else (390, 844, 2)
         for name, date in [('wait', '2026-12-31T08:00:00Z'), ('platform', '2026-12-31T15:59:40Z'), ('windows', '2026-12-31T16:00:15Z'), ('globe', '2026-12-22'),
-                           ('galaxy', '2027-01-01T12:00:14Z')]:
+                           ('galaxy', '2027-01-01T12:00:14Z'), ('sweep', '2027-01-01T09:00:24Z'),
+                           ('return', '2026-12-31T16:00:38Z')]:
             yield dict(name=f'perf-{kind}-{name}', width=width, height=height, dpr=dpr,
                        url=base + 'place=Asia/Shanghai&mute&q=high&now=' + date)
 
@@ -161,9 +201,13 @@ def run_python(cases):
 
     with sync_playwright() as p:
         browser = p.chromium.launch(channel='msedge', headless=True, args=ARGS)
-        page = browser.new_page(device_scale_factor=cases[0].get('dpr', 1))
-        page.on('pageerror', report)
-        page.on('console', lambda m: report(m.text) if m.type == 'error' else None)
+        def new_page():
+            page = browser.new_page(device_scale_factor=cases[0].get('dpr', 1))
+            page.on('pageerror', report)
+            page.on('console', lambda m: report(m.text) if m.type == 'error' else None)
+            return page
+
+        page = new_page()
         for job in cases:
             page.set_viewport_size(dict(width=job['width'], height=job['height']))
             try:
@@ -172,11 +216,16 @@ def run_python(cases):
                 if 'ERR_NETWORK_ACCESS_DENIED' not in str(exc):
                     raise
                 print('Loopback unavailable, loading local HTML')
-                page.wait_for_timeout(250)
+                # The denied tab can still navigate to Edge's error page.
+                page.close()
+                page = new_page()
+                page.set_viewport_size(dict(width=job['width'], height=job['height']))
                 for item in cases:
                     item['url'] = (ROOT / 'index.html').as_uri() + '?' + item['url'].split('?')[1]
                 page.goto(job['url'])
             page.wait_for_function('window.__ready === true', timeout=15000)
+            if job['name'].startswith('detail-'):
+                page.evaluate(DETAIL, job['name'])
             if job['name'].endswith('-E+50'):
                 page.evaluate(CHECK_SKY)
             if '-zoom-' in job['name']:
@@ -201,23 +250,29 @@ def run_python(cases):
 # runner still serves the same HTML, supplies every case and builds both sheets.
 NODE = r"""
 const {chromium}=require('playwright');
-const {cases,args,seek,checkSky}=JSON.parse(require('fs').readFileSync(0,'utf8'));
+const {cases,args,seek,checkSky,detail}=JSON.parse(require('fs').readFileSync(0,'utf8'));
 (async()=>{
  const b=await chromium.launch({channel:'msedge',headless:true,args});
  try{
-  const p=await b.newPage({deviceScaleFactor:cases[0].dpr||1});
   const error=m=>{console.error(m);process.exitCode=1};
-  p.on('pageerror',error);
-  p.on('console',m=>{if(m.type()==='error')error(m.text())});
+  async function newPage(){
+    const page=await b.newPage({deviceScaleFactor:cases[0].dpr||1});
+    page.on('pageerror',error);
+    page.on('console',m=>{if(m.type()==='error')error(m.text())});
+    return page;
+  }
+  let p=await newPage();
   let local=false;
   for(const {width,height,name,url,path} of cases){
    const file=require('url').pathToFileURL(require('path').resolve('index.html')).href+'?'+url.split('?')[1];
    await p.setViewportSize({width,height});
    try{await p.goto(local?file:url)}catch(e){
     if(!String(e).includes('ERR_NETWORK_ACCESS_DENIED'))throw e;
-    console.log('Loopback unavailable, loading local HTML');local=true;await p.waitForTimeout(250);await p.goto(file);
+    console.log('Loopback unavailable, loading local HTML');local=true;
+    await p.close();p=await newPage();await p.setViewportSize({width,height});await p.goto(file);
    }
    await p.waitForFunction(()=>window.__ready===true,null,{timeout:15000});
+   if(name.startsWith('detail-'))await p.evaluate('('+detail+')('+JSON.stringify(name)+')');
    if(name.endsWith('-E+50'))await p.evaluate('('+checkSky+')()');
    if(name.includes('-zoom-'))await p.evaluate('('+seek+')('+Math.round(Number(name.split('-zoom-')[1])*1000)+')');
    if(name.startsWith('people'))await p.evaluate(small=>peopleGuide(small),name==='people-small');
@@ -237,6 +292,10 @@ def sheet(kind, cases=None):
     width, height, cols = (420, 236, 4) if kind == 'desktop' else (234, 506, 7)
     if cases:
         width, height, cols = (216, 468, 6) if kind == 'globe-mobile' else (448, 252, 5)
+        width, height, cols = {
+            'scenery': (576, 324, 3), 'scenery-mobile': (312, 675, 3),
+            'sweep': (440, 248, 5), 'detail': (640, 360, 1)
+        }.get(kind, (width, height, cols))
         entries = [(job['label'], job['path']) for job in cases]
     else:
         entries = [(name, OUT / f'{kind}-{name}.png') for name, _ in CASES]
@@ -244,7 +303,7 @@ def sheet(kind, cases=None):
     canvas = Image.new('RGB', (cols * width, ((len(entries) + cols - 1) // cols) * pitch), '#172832')
     draw = ImageDraw.Draw(canvas)
     try:
-        font = ImageFont.truetype('consola.ttf', 16)
+        font = ImageFont.truetype('msyh.ttc' if kind.startswith('scenery') else 'consola.ttf', 16)
     except OSError:
         font = ImageFont.load_default()
     for index, (name, path) in enumerate(entries):
@@ -268,7 +327,7 @@ def sheet(kind, cases=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', choices=['cover', 'people', 'stations', 'globe'], nargs='?', help='generate the cover, passenger guides, station or globe sheets')
+    parser.add_argument('target', choices=['cover', 'people', 'stations', 'globe', 'scenery'], nargs='?', help='generate the cover, passenger guides, station, globe or scenery sheets')
     parser.add_argument('--only', choices=SIZES, help='capture just one viewport and its sheet')
     options = parser.parse_args()
     cover = options.target == 'cover'
@@ -283,7 +342,8 @@ def main():
         base = f'http://127.0.0.1:{server.server_port}/index.html?'
         stations = options.target == 'stations'
         globe = options.target == 'globe'
-        cases = list(globe_jobs(base, kinds) if globe else
+        scenery = options.target == 'scenery'
+        cases = list(scenery_jobs(base) if scenery else globe_jobs(base, kinds) if globe else
                      station_jobs(base) if stations else jobs(base, kinds, cover, people))
         try:
             import playwright.sync_api  # noqa: F401
@@ -297,9 +357,9 @@ def main():
 
             def capture(batch):
                 return subprocess.run(['node', '-e', NODE], env=env, cwd=ROOT, input=json.dumps(
-                    dict(cases=batch, args=ARGS, seek=SEEK, checkSky=CHECK_SKY)), encoding='utf-8').returncode
+                    dict(cases=batch, args=ARGS, seek=SEEK, checkSky=CHECK_SKY, detail=DETAIL)), encoding='utf-8').returncode
 
-        if stations or globe:
+        if stations or globe or scenery:
             with ThreadPoolExecutor(max_workers=4) as pool:
                 status = sum(pool.map(capture, [cases[i::4] for i in range(4)]))
         elif options.target:
@@ -328,6 +388,9 @@ def main():
         return int(size >= 900_000)
     if people:
         return 0
+    if scenery:
+        return int(any([sheet(group, [job for job in cases if job['group'] == group])
+                        for group in ('scenery', 'scenery-mobile', 'sweep', 'detail')]))
     if globe:
         return int(any([sheet('globe-' + k, [job for job in cases if job['name'].startswith('globe-' + k)])
                         for k in kinds]))

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const core=html.split('/*CORE-BEGIN*/')[1].split('/*CORE-END*/')[0];
-const {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,longitude,stationLongitude,wrapDegrees,launchAt,firstAt,endAt,launchDate,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}=
-  Function(core+'\nreturn {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,longitude,stationLongitude,wrapDegrees,launchAt,firstAt,endAt,launchDate,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}')();
+const {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,sceneryNames,terrainZone,cellProgress,sceneryAt,sweep,coverage,longitude,stationLongitude,wrapDegrees,launchAt,firstAt,endAt,launchDate,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}=
+  Function(core+'\nreturn {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,sceneryNames,terrainZone,cellProgress,sceneryAt,sweep,coverage,longitude,stationLongitude,wrapDegrees,launchAt,firstAt,endAt,launchDate,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}')();
 const sh=findPlace('Asia/Shanghai'), midnight=Date.parse('2026-12-31T16:00:00Z');
 assert.equal(sh.cn,'上海');
 assert.equal(newYearInstant(sh.tz,2027),midnight);
@@ -177,4 +177,60 @@ for(const span of [4.45,4.8,1.68]){
     assert.ok(last>=12.65+span*.68);
   }
 }
+assert.equal(sceneryNames.length,27);
+assert.equal(new Set(sceneryNames).size,27);
+for(const [tz,expected] of [[13.75,14],[10.5,11],[4.5,5],[-3.5,-4],[-9.5,-10],[-3.25,-3]])
+  assert.equal(terrainZone(tz),expected);
+for(const year of [2027,2028,2032]){
+  const stops=route(year,sh),depart=launchAt(year),first=firstAt(year);
+  const sample=ms=>sceneryAt(ms,year,stops);
+  const visited=new Set(),lap=new Set();
+  for(const s of stops){
+    const z=terrainZone(s.offset);
+    assert.ok(sceneryNames[14-z]);
+    assert.equal(sample(s.instant-1).to,z);
+    assert.equal(sample(s.instant).from,z);
+    visited.add(z);
+    if(s!==stops.at(-1)){
+      const start=s.instant+(s.mine?34000:20000);
+      const end=start+(s.mine?10000:9000);
+      assert.equal(sample(start).u,0);
+      assert.equal(sample(end).u,1);
+      for(const edge of [start,end])assert.ok(Math.abs(sample(edge+1).u-sample(edge-1).u)<.0002);
+    }
+  }
+  assert.equal(visited.size,27);
+  for(let t=depart;t<first;t+=60000){
+    const z=sample(t).to;
+    assert.equal(z,cellProgress(t,year).offset);
+    assert.ok(sceneryNames[14-z]);
+    lap.add(z);
+  }
+  assert.equal(lap.size,24);
+  assert.equal(sample(first-1).to,sample(first).from);
+  for(let h=0;h<50;h++){
+    for(const n of [4,12]){
+      for(let j=1;j<=n;j++){
+        const t=depart+3600000*(h+j/n),at=cellProgress(t,year,n);
+        assert.equal(cellProgress(t-1,year,n).dots,j-1);
+        assert.equal(at.dots,j%n===0&&h<49?0:j);
+        assert.equal(at.steps,h*n+j);
+      }
+    }
+  }
+  assert.equal(cellProgress(endAt(year),year).offset,-12);
+  assert.equal(cellProgress(first+6.5*3600000,year).minutes,30);
+}
+for(let layer=0;layer<4;layer++){
+  let last=-Infinity;
+  for(let k=0;k<=1000;k++){
+    const pos=sweep(k/1000,layer);
+    assert.ok(pos>=last&&(!k||pos-last<.003));last=pos;
+    assert.equal(coverage(0,layer,k/1000),0);
+    assert.equal(coverage(1,layer,k/1000),1);
+  }
+  assert.ok(coverage(.5,layer,.1)>coverage(.5,layer,.9));
+}
+assert.ok(sweep(.5,0)<sweep(.5,3));
+console.log('27 landscapes, 24 lap cells, layered sweeps and 5-minute lights OK');
 console.log('All tests passed');
