@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const core=html.split('/*CORE-BEGIN*/')[1].split('/*CORE-END*/')[0];
-const {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,approachProgress,passengerCount,greeting,stories,closeTravel,windowPos,trainLength,motionEvents,S,speedAt}=
-  Function(core+'\nreturn {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,approachProgress,passengerCount,greeting,stories,closeTravel,windowPos,trainLength,motionEvents,S,speedAt}')();
+const {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,approachProgress,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}=
+  Function(core+'\nreturn {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,approachProgress,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}')();
 const sh=findPlace('Asia/Shanghai'), midnight=Date.parse('2026-12-31T16:00:00Z');
 assert.equal(sh.cn,'上海');
 assert.equal(newYearInstant(sh.tz,2027),midnight);
@@ -58,18 +58,22 @@ assert.equal(BLACKOUT,-.32);
 for(const t of [-.321,-.32,-.001,0])assert.equal(countdownCue(t).black,t>=-.32&&t<0);
 assert.equal(search('zzzzzzz').length,0);
 for(const year of [2027,2028,2032]){
-  const depart=Date.UTC(year-1,11,22),first=Date.UTC(year-1,11,31,10),last=Date.UTC(year,0,1,12);
+  const depart=Date.UTC(year-1,11,31),first=Date.UTC(year-1,11,31,10),last=Date.UTC(year,0,1,12);
   const stops=route(year,sh),events=motionEvents(year,stops);
-  for(const [ms,name] of [[depart-1,'returning'],[depart,'approach'],[first-1,'approach'],[first,'running'],[last-1,'running'],[last,'done'],[Date.UTC(year,0,8),'returning']])
+  for(const [ms,name] of [[depart-1,'parked'],[depart,'approach'],[first-1,'approach'],[first,'running'],[last-1,'running'],[last,'done']])
     assert.equal(phase(ms,year),name);
   assert.equal(approachProgress(depart,year),0);
   assert.equal(approachProgress((depart+first)/2,year),.5);
   assert.equal(approachProgress(first,year),1);
+  assert.equal(first-depart,10*3600000);
+  assert.equal(phase(Date.UTC(year,0,8),year+1),'parked');
+  assert.equal(speedAt(depart-1,events),0);
+  assert.equal(S(depart-40000000,events),S(depart,events));
   assert.equal(speedAt(depart,events),0);
   assert.equal(speedAt(depart+12000,events),90);
   for(const s of stops){
     assert.equal(speedAt(s.instant,events),0);
-    const restart=s.mine?38000:14000;
+    const restart=s.mine?13000:14000;
     assert.equal(speedAt(s.instant+restart,events),0);
     assert.equal(speedAt(s.instant+restart+12000,events),90);
     assert.equal(S(s.instant,events),S(s.instant+restart,events));
@@ -88,37 +92,69 @@ for(const year of [2027,2028,2032]){
     const d=S(t,events);
     assert.ok(d>=previous-.0001);previous=d;
   }
-  const jan8=Date.UTC(year,0,8);
-  assert.equal(S(jan8,events),S(jan8,motionEvents(year+1,route(year+1,sh))));
-  const full=passengerCount(stops.length);
-  assert.equal(passengerCount(0),full/2);
-  for(let j=1;j<=stops.length;j++)assert.ok(passengerCount(j)>passengerCount(j-1));
-  assert.equal(passengerCount(90),full);
-}
-assert.equal(greeting(9.999),null);
-assert.equal(greeting(10).lang,'en');
-assert.equal(greeting(11.899).lang,'en');
-assert.equal(greeting(11.9).lang,'ja');
-assert.equal(greeting(15.7).lang,'ar');
-assert.equal(greeting(29.999).lang,'tr');
-assert.deepEqual(greeting(29.999).companion,['id','Selamat Tahun Baru']);
-assert.equal(new Set(stories.flat()).size,18);
-for(const lineup of stories)assert.equal(new Set(lineup).size,12);
-for(const span of [4.45,844/(390*.46),1.65]){
-  const travel=t=>closeTravel(t,span,span<2);
-  assert.equal(travel(8),0);
-  assert.ok(travel(33)>span+trainLength);
-  const dwell=new Array(12).fill(0);
-  for(let k=800;k<3300;k++){
-    const d=travel(k/100);
-    assert.ok(d<travel((k+1)/100));
-    for(let j=0;j<12;j++){
-      const left=span+windowPos(j)-d;
-      if(left+.95>0&&left+.05<span)dwell[j]++;
+  for(const t of [depart-1,depart,first-1])assert.deepEqual(passengerList(stops,t),[]);
+  for(const [i,s] of stops.entries()){
+    const after=passengerList(stops,s.instant),before=passengerList(stops,s.instant-1);
+    assert.deepEqual(after.slice(0,before.length),before);
+    assert.equal(after.length-before.length,s.cn==='贝克岛'?0:3);
+    assert.equal(new Set(after.map(r=>r.seat)).size,after.length);
+    for(const r of after){
+      assert.ok(r.station<=i);
+      assert.equal(r.origin,stops[r.station].tz);
+      assert.ok(tradition(stops[r.station]).roles.includes(r.id));
     }
   }
-  if(span>4)assert.ok(Math.min(...dwell)>=600,JSON.stringify(dwell));
-  assert.ok(travel(28)-travel(11)>=8);
+  for(const t of [depart,stops.find(s=>s.mine).instant,last]){
+    for(const d of [-110000,0,110000])assert.ok(clockLocked(t+d,stops.find(s=>s.mine).instant,year));
+    assert.ok(!clockLocked(t-110001,stops.find(s=>s.mine).instant,year));
+  }
+  const own=stops.find(s=>s.mine).instant;
+  assert.equal(previewBlocked(own-95001,own,year),false);
+  assert.equal(previewBlocked(own-95000,own,year),true);
+  assert.equal(previewBlocked(own+38000,own,year),false);
+  assert.equal(previewBlocked(last-20001,own,year),false);
+  assert.equal(previewBlocked(last-20000,own,year),true);
 }
+const seen=new Set();
+for(const c of cities){
+  const v=tradition(c);
+  assert.notEqual(v.region,'*',c.en);
+  seen.add(v.kit);
+  assert.ok(v.line&&v.lang&&(v.kit==='U'||v.wish));
+  if(v.kit!=='U')assert.equal(v.roles.length,5);
+}
+assert.equal(seen.size,21);
+assert.equal(tradition(findPlace('Montreal')).wish,'Bonne année');
+assert.equal(tradition(findPlace('Dubai')).lang,'ar');
+assert.equal(tradition(findPlace('Los Angeles')).kit,'Q');
+assert.equal(tradition(findPlace('America/Winnipeg')).kit,'R');
+assert.equal(tradition(findPlace('Europe/Budapest')).kit,'H');
+assert.equal(tradition(findPlace('Europe/Budapest')).line,'');
+assert.equal(tradition(findPlace('Asia/Jayapura')).lang,'id');
+for(const tz of Intl.supportedValuesOf('timeZone')){
+  const local=tradition(findPlace(tz));
+  assert.ok(/^[A-U]$/.test(local.kit),tz);
+  assert.ok(local.lang&&local.wish,tz);
+}
+assert.equal(tradition(findPlace('Asia/Shanghai')).wish,'新年快乐');
+assert.equal(tradition(findPlace('Tokyo')).wish,'あけましておめでとう');
+for(const [dt,mine,mode] of [[-80,true,'film'],[-80.1,true,'line'],[-26,false,'stop'],[0,true,'film'],
+  [0,false,'stop'],[25.9,false,'stop'],[26,false,'line'],[38,true,'line']])assert.equal(stationMode(dt,mine),mode);
+assert.equal(greeting(11.999),null);
+assert.equal(greeting(12).lang,'en');
+assert.equal(greeting(13.5).lang,'ja');
+assert.equal(greeting(16.5).lang,'ar');
+assert.equal(greeting(29.99).lang,'id');
 assert.equal(greeting(30),null);
+assert.equal(new Set(stories.flat()).size,18);
+for(const span of [4.45,4.8,1.68]){
+  for(const sparse of [true,false]){
+    let last=0;
+    for(let i=1300;i<=3400;i++){
+      const x=closeTravel(i/100,span,sparse);
+      assert.ok(x>=last);last=x;
+    }
+    assert.ok(last>=12.65+span*.68);
+  }
+}
 console.log('All tests passed');

@@ -19,17 +19,41 @@ SIZES = {'desktop': (1280, 720), 'mobile': (390, 844)}
 ARGS = ['--mute-audio', '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist',
         '--disable-frame-rate-limit', '--disable-gpu-vsync']
 ZERO = datetime(2026, 12, 31, 16, tzinfo=timezone.utc)
-TIMES = [-55, -50, -30, -20, -9.4, -6.4, -5, -2.4, -1.4, -.9, -.5, -.2,
-         .15, .5, 1, 2, 2.5, 4, 4.6, 6.5, 9, 12, 15, 16, 20, 24, 25, 29, 34, 36]
+TIMES = [-78, *range(-72, -41, 2), -41, -34, -26, -20, -18, -12, -9.4, -7.4, -6.4, -5,
+         -2.4, -1.4, -.9, -.65, -.5, -.2, .15, .3, .5, 1, 2, 2.5, 4, 4.6, 6.5, 7, 8, 9,
+         11, 12, 15, 16, 20, 24, 25, 29, 31, 34, 36, 37]
 CASES = [('choose', '2026-12-22'), ('search', '2026-12-22'),
-         ('waiting', '2026-12-22'), ('route', '2026-12-31T12:30:00Z'),
-         ('tokyo', '2026-12-31T15:00:01Z'),
-         ('approach', '2026-12-22T08:00:00Z'), ('approach2', '2026-12-22T08:00:02Z'),
-         ('approach4', '2026-12-22T08:00:04Z'), ('before-stop', '2026-12-31T14:59:50Z'),
-         ('at-stop', '2026-12-31T15:00:03Z'), ('after-stop', '2026-12-31T15:00:20Z'),
-         ('running', '2026-12-31T13:45:00Z')]
+         ('waiting', '2026-12-22'), ('inspection', '2026-12-30T23:55:00Z'),
+         ('launch', '2026-12-31T00:00:10Z'), ('route', '2026-12-31T12:30:00Z'),
+         ('approach', '2026-12-31T08:00:00Z'), ('approach2', '2026-12-31T08:00:02Z'),
+         ('approach4', '2026-12-31T08:00:04Z'), ('before-stop', '2026-12-31T14:59:50Z'),
+         ('at-stop', '2026-12-31T15:00:04Z'), ('after-stop', '2026-12-31T15:00:20Z'),
+         ('running', '2026-12-31T23:00:00Z')]
 CASES += [(f'T{sec:+g}', (ZERO + timedelta(seconds=sec)).isoformat()) for sec in TIMES]
-CASES += [('arrived', '2027-01-02T00:00:00Z')]
+CASES += [(f'last+{s}', (datetime(2027, 1, 1, 12, tzinfo=timezone.utc) + timedelta(seconds=s)).isoformat())
+          for s in (20, 35, 70)]
+CASES += [('arrived', '2027-01-03T00:00:00Z')]
+
+
+def station_jobs(base):
+    # Evaluate the production time-zone table, including non-hour offsets and DST.
+    script = """
+    const core=require('fs').readFileSync('index.html','utf8').split('/*CORE-BEGIN*/')[1].split('/*CORE-END*/')[0];
+    const {route,findPlace,newYearInstant,tradition}=Function(core+';return {route,findPlace,newYearInstant,tradition}')();
+    const kits=['Tokyo','Madrid','Athens','Nairobi','Rio de Janeiro','Honolulu','Reykjavík','Moscow','Berlin',
+      'London','Bangkok','Manila','New Delhi','Dubai','Santiago','New York','Sydney','Toronto','Vienna','Shanghai','Baker Island'];
+    const cities=[...kits.map(findPlace),...route(2027,null)];
+    console.log(JSON.stringify(cities.map(c=>[c.en,tradition(c).kit,newYearInstant(c.tz,2027)])));
+    """
+    rows = json.loads(subprocess.check_output(['node', '-e', script], cwd=ROOT, encoding='utf8'))
+    assert len(set(row[1] for row in rows[:21])) == 21 and len(rows) == 59
+    for tag, sec in [('a', -20), ('b', 8)]:
+        for index, (place, kit, instant) in enumerate(rows):
+            stamp = datetime.fromtimestamp(instant / 1000 + sec, timezone.utc).isoformat()
+            name = f'station-{tag}-{index:02}'
+            yield dict(name=name, label=f'{index + 1:02}   {kit}   {place}', width=960, height=540,
+                       url=base + urlencode(dict(now=stamp, mute='', freeze='', q='high', place=place)),
+                       path=str(OUT / (name + '.png')))
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -53,7 +77,7 @@ def jobs(base, kinds, cover, people):
                        path=str(OUT / f'{name}.png'))
         return
     if cover:
-        params = dict(now=(ZERO + timedelta(seconds=15.32)).isoformat(), mute='', freeze='',
+        params = dict(now=(ZERO + timedelta(seconds=24.5)).isoformat(), mute='', freeze='',
                       q='high', place='Asia/Shanghai')
         yield dict(name='cover', width=1200, height=630, url=base + urlencode(params),
                    path=str(ROOT / 'cover.png'))
@@ -68,7 +92,7 @@ def jobs(base, kinds, cover, people):
                        path=str(OUT / f'{kind}-{name}.png'))
     for kind in kinds:
         width, height, dpr = (1920, 1080, 1) if kind == 'desktop' else (390, 844, 2)
-        for name, date in [('wait', '2026-12-22T08:00:00Z'), ('windows', '2026-12-31T16:00:15Z')]:
+        for name, date in [('wait', '2026-12-31T08:00:00Z'), ('platform', '2026-12-31T15:59:40Z'), ('windows', '2026-12-31T16:00:15Z')]:
             yield dict(name=f'perf-{kind}-{name}', width=width, height=height, dpr=dpr,
                        url=base + 'place=Asia/Shanghai&mute&q=high&now=' + date)
 
@@ -145,24 +169,29 @@ const {cases,args}=JSON.parse(require('fs').readFileSync(0,'utf8'));
 """
 
 
-def sheet(kind):
+def sheet(kind, cases=None):
     width, height, cols = (420, 236, 4) if kind == 'desktop' else (234, 506, 7)
+    if cases:
+        width, height, cols = 448, 252, 5
+        entries = [(job['label'], job['path']) for job in cases]
+    else:
+        entries = [(name, OUT / f'{kind}-{name}.png') for name, _ in CASES]
     pitch = height + 28
-    canvas = Image.new('RGB', (cols * width, ((len(CASES) + cols - 1) // cols) * pitch), '#172832')
+    canvas = Image.new('RGB', (cols * width, ((len(entries) + cols - 1) // cols) * pitch), '#172832')
     draw = ImageDraw.Draw(canvas)
     try:
         font = ImageFont.truetype('consola.ttf', 16)
     except OSError:
         font = ImageFont.load_default()
-    for index, (name, _) in enumerate(CASES):
+    for index, (name, path) in enumerate(entries):
         x, y = index % cols * width, index // cols * pitch
-        with Image.open(OUT / f'{kind}-{name}.png') as im:
+        with Image.open(path) as im:
             canvas.paste(im.resize((width, height), Image.Resampling.LANCZOS), (x, y + 28))
             if name == 'T-0.2' and im.convert('RGB').getbbox():
                 print(f'{kind}: blackout is not black')
                 return 1
         draw.text((x + 9, y + 4), name, font=font, fill='#ffdcaa')
-    dest = OUT / f'sheet-{kind}.png'
+    dest = OUT / (f'{kind}.png' if cases else f'sheet-{kind}.png')
     canvas.save(dest)
     print(dest)
     return 0
@@ -170,7 +199,7 @@ def sheet(kind):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', choices=['cover', 'people'], nargs='?', help='generate the cover or both passenger guides')
+    parser.add_argument('target', choices=['cover', 'people', 'stations'], nargs='?', help='generate the cover, passenger guides, or station sheets')
     parser.add_argument('--only', choices=SIZES, help='capture just one viewport and its sheet')
     options = parser.parse_args()
     cover = options.target == 'cover'
@@ -182,7 +211,9 @@ def main():
         OUT.mkdir(exist_ok=True)
     with ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=ROOT)) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        cases = list(jobs(f'http://127.0.0.1:{server.server_port}/index.html?', kinds, cover, people))
+        base = f'http://127.0.0.1:{server.server_port}/index.html?'
+        stations = options.target == 'stations'
+        cases = list(station_jobs(base) if stations else jobs(base, kinds, cover, people))
         try:
             import playwright.sync_api  # noqa: F401
             capture = run_python
@@ -197,11 +228,15 @@ def main():
                 return subprocess.run(['node', '-e', NODE], env=env, cwd=ROOT, input=json.dumps(
                     dict(cases=batch, args=ARGS)), encoding='utf-8').returncode
 
-        if options.target:
+        if stations:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                status = sum(pool.map(capture, [cases[i::4] for i in range(4)]))
+        elif options.target:
             status = capture(cases)
         else:
             batches = [[job for job in cases if Path(job.get('path', '')).name.startswith(k + '-')]
                        for k in kinds]
+            batches = [batch[i::2] for batch in batches for i in range(2)]
             with ThreadPoolExecutor(max_workers=len(batches)) as pool:
                 status = sum(pool.map(capture, batches))
             # Time each viewport alone, with its requested DPR.
@@ -222,6 +257,9 @@ def main():
         return int(size >= 900_000)
     if people:
         return 0
+    if stations:
+        return int(any([sheet('stations-' + tag, [job for job in cases if job['name'].startswith('station-' + tag)])
+                        for tag in ('a', 'b')]))
     return int(any([sheet(kind) for kind in kinds]))
 
 
