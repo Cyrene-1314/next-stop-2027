@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const core=html.split('/*CORE-BEGIN*/')[1].split('/*CORE-END*/')[0];
-const {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,sceneryNames,terrainZone,cellProgress,sceneryAt,sweep,coverage,longitude,stationLongitude,wrapDegrees,launchAt,firstAt,endAt,launchDate,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}=
-  Function(core+'\nreturn {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,sceneryNames,terrainZone,cellProgress,sceneryAt,sweep,coverage,longitude,stationLongitude,wrapDegrees,launchAt,firstAt,endAt,launchDate,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}')();
+const {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,trainPose,railPose,filmFor,localReels,filmBeats,reel,rehearsalLead,priorityLead,syncLead,sceneryNames,terrainZone,cellProgress,sceneryAt,sweep,coverage,longitude,stationLongitude,wrapDegrees,launchAt,firstAt,endAt,launchDate,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}=
+  Function(core+'\nreturn {cities,route,journey,stateAt,newYearInstant,offsetAt,countdown,minutes,findPlace,search,calibrate,countdownCue,BLACKOUT,phase,trainPose,railPose,filmFor,localReels,filmBeats,reel,rehearsalLead,priorityLead,syncLead,sceneryNames,terrainZone,cellProgress,sceneryAt,sweep,coverage,longitude,stationLongitude,wrapDegrees,launchAt,firstAt,endAt,launchDate,tradition,passengerList,greeting,stories,closeTravel,stationMode,previewBlocked,clockLocked,motionEvents,S,speedAt}')();
 const sh=findPlace('Asia/Shanghai'), midnight=Date.parse('2026-12-31T16:00:00Z');
 assert.equal(sh.cn,'上海');
 assert.equal(newYearInstant(sh.tz,2027),midnight);
@@ -117,12 +117,12 @@ for(const year of [2027,2028,2032]){
     }
   }
   for(const t of [depart,stops.find(s=>s.mine).instant,last]){
-    for(const d of [-110000,0,110000])assert.ok(clockLocked(t+d,stops.find(s=>s.mine).instant,year));
-    assert.ok(!clockLocked(t-110001,stops.find(s=>s.mine).instant,year));
+    for(const d of [-90000,0,90000])assert.ok(clockLocked(t+d,stops.find(s=>s.mine).instant,year));
+    assert.ok(!clockLocked(t-90001,stops.find(s=>s.mine).instant,year));
   }
   const own=stops.find(s=>s.mine).instant;
-  assert.equal(previewBlocked(own-95001,own,year),false);
-  assert.equal(previewBlocked(own-95000,own,year),true);
+  assert.equal(previewBlocked(own-75001,own,year),false);
+  assert.equal(previewBlocked(own-75000,own,year),true);
   assert.equal(previewBlocked(own+38000,own,year),false);
   assert.equal(previewBlocked(last-30001,own,year),false);
   assert.equal(previewBlocked(last-30000,own,year),true);
@@ -158,7 +158,7 @@ for(const tz of Intl.supportedValuesOf('timeZone')){
 }
 assert.equal(tradition(findPlace('Asia/Shanghai')).wish,'新年快乐');
 assert.equal(tradition(findPlace('Tokyo')).wish,'あけましておめでとう');
-for(const [dt,mine,mode] of [[-80,true,'film'],[-80.1,true,'line'],[-26,false,'stop'],[0,true,'film'],
+for(const [dt,mine,mode] of [[-60,true,'film'],[-60.1,true,'line'],[-26,false,'stop'],[0,true,'film'],
   [0,false,'stop'],[25.9,false,'stop'],[26,false,'line'],[38,true,'line']])assert.equal(stationMode(dt,mine),mode);
 assert.equal(greeting(11.999),null);
 assert.equal(greeting(12).lang,'en');
@@ -233,4 +233,42 @@ for(let layer=0;layer<4;layer++){
 }
 assert.ok(sweep(.5,0)<sweep(.5,3));
 console.log('27 landscapes, 24 lap cells, layered sweeps and 5-minute lights OK');
+assert.deepEqual([rehearsalLead,priorityLead,syncLead],[62,75,90]);
+assert.equal(filmFor(findPlace('Baker Island')).join(' '),'wave birds stars shell moon feather');
+const designers=new Set(Array.from(html.matchAll(/objects\(\w+,'([^']+)'/g),m=>m[1].split(' ')).flat());
+for(const [place,objects] of localReels){
+  assert.equal(objects.length,5,place);
+  for(const id of objects)assert.ok(designers.has(id),place+' missing '+id);
+}
+for(const c of [...cities,...Intl.supportedValuesOf('timeZone').map(findPlace)]){
+  const shots=filmFor(c);
+  assert.equal(shots.length,6,c.cn);
+  assert.equal(new Set(shots).size,6,c.cn);
+}
+for(let j=0;j<5;j++)assert.ok(Math.abs(reel(filmBeats[j])-j)<.00001);
+assert.ok(Math.abs(reel(-21)-5)<1e-8);
+for(let i=-3800;i<=-2100;i++)assert.ok(reel(i/100)>=reel((i-1)/100)-1e-8);
+for(const [w,h] of [[1280,720],[1920,1080],[390,844],[360,640],[844,390]]){
+  for(const reduced of [true,false])for(let tick=-620;tick<=440;tick++){
+    const t=tick/10,r=railPose(t,w,h,reduced),g=trainPose(t,w,h,reduced);
+    const hint=w+'x'+h+' t='+t;
+    if(r.turn>0&&r.turn<1)assert.equal(g.kind,'none',hint);
+    if(g.kind==='none')continue;
+    const front=g.kind==='front';
+    assert.equal(r.turn,front?1:0,hint);
+    const [a,b]=g.wheels;
+    const left=front?r.point(g.z-1,-1):[a[0],r.y];
+    const right=front?r.point(g.z-1,1):[b[0],r.y];
+    assert.ok(Math.hypot(a[0]-left[0],a[1]-left[1])<=2,hint);
+    assert.ok(Math.hypot(b[0]-right[0],b[1]-right[1])<=2,hint);
+    for(const [,y] of g.wheels)assert.ok(y>=0&&y<h, hint);
+    const angle=([x,y],[u,v])=>Math.atan2(v-y,u-x)*180/Math.PI;
+    assert.ok(Math.abs(angle(a,b)-angle(left,right))<=.5,hint);
+    if(t===-21)assert.ok(Math.abs(g.x+5.5*g.pitch-w/2)<.01,hint);
+  }
+  const entry=Array.from({length:10},(_,j)=>trainPose(34+j,w,h).x);
+  assert.ok(entry[0]>w);
+  for(let j=2;j<10;j++)assert.ok(Math.abs(entry[j]-2*entry[j-1]+entry[j-2])<.001);
+}
+console.log('6 frames per region, rehearsal and wheel contact at 0.1s intervals OK');
 console.log('All tests passed');

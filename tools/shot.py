@@ -38,6 +38,61 @@ CASES += [(f'last+{s}', (datetime(2027, 1, 1, 12, tzinfo=timezone.utc) + timedel
 CASES += [('arrived', '2027-01-03T00:00:00Z')]
 
 
+def arrival_jobs(base):
+    for kind, (width, height) in SIZES.items():
+        for sec in range(-60, -9):
+            stamp = ZERO + timedelta(seconds=sec)
+            name = f'arrival-{kind}-{sec:+}'
+            params = dict(now=stamp.isoformat(), mute='', freeze='', q='high', place='Asia/Shanghai')
+            yield dict(name=name, group='arrival-' + kind, label=f'T{sec:+}', width=width, height=height,
+                       url=base + urlencode(params), path=str(OUT / (name + '.png')))
+    for sec in (0.3, 1.6, 4, 8, 12, 15, 20, 30, 34, 35, 37, 39, 41, 43, 44):
+        stamp = ZERO + timedelta(seconds=sec)
+        name = f'departure-{sec:g}'
+        params = dict(now=stamp.isoformat(), mute='', freeze='', q='high', place='Asia/Shanghai')
+        yield dict(name=name, group='departure', label=f'T+{sec:g}', width=1280, height=720,
+                   url=base + urlencode(params), path=str(OUT / (name + '.png')))
+    for index in range(21):
+        sec = -40 + index / 5
+        stamp = ZERO + timedelta(seconds=sec)
+        name = f'flyby-{sec:+.1f}'
+        params = dict(now=stamp.isoformat(), mute='', freeze='', q='high', place='Asia/Shanghai')
+        yield dict(name=name, group='flyby', label=f'T{sec:+.1f}', width=1280, height=720,
+                   url=base + urlencode(params), path=str(OUT / (name + '.png')))
+    source = """
+    const core=require('fs').readFileSync('index.html','utf8').split('/*CORE-BEGIN*/')[1].split('/*CORE-END*/')[0];
+    console.log(Function(core+';return customs.size')());
+    """
+    size = int(subprocess.check_output(['node', '-e', source], cwd=ROOT))
+    yield dict(name='custom-motion', group='custom-motion', width=1740, height=149*12,
+               url=base+'mute&freeze&now=2026-12-22', path=str(OUT / 'custom-motion.png'))
+    for first in range(0, size, 8):
+        count = min(8, size - first)
+        name = f'custom-{first}-{count}'
+        yield dict(name=name, group='windows-custom', width=1740, height=count*149,
+                   url=base+'mute&freeze&now=2026-12-22', path=str(OUT / (name + '.png')))
+
+
+def custom_sheet(jobs):
+    canvas = Image.new('RGB', (1740, sum(job['height'] for job in jobs)), '#0a1620')
+    y = 0
+    for job in jobs:
+        with Image.open(job['path']) as im:
+            canvas.paste(im, (0, y))
+            y += im.height
+    dest = OUT / 'windows-custom.png'
+    canvas.save(dest)
+    print(dest)
+    return 0
+
+
+GUIDE = """name => {
+    if(name==='custom-motion')return customGuide(0,12,0,true);
+    const [,first,count]=name.split('-');
+    customGuide(+first,+count,.76);
+}"""
+
+
 def scenery_jobs(base):
     midnight = datetime(2027, 1, 1, tzinfo=timezone.utc)
     script = """
@@ -186,7 +241,7 @@ def jobs(base, kinds, cover, people):
                        path=str(OUT / f'{kind}-{name}.png'))
     for kind in kinds:
         width, height, dpr = (1920, 1080, 1) if kind == 'desktop' else (390, 844, 2)
-        for name, date in [('wait', '2026-12-31T08:00:00Z'), ('platform', '2026-12-31T15:59:40Z'), ('windows', '2026-12-31T16:00:15Z'), ('globe', '2026-12-22'),
+        for name, date in [('wait', '2026-12-31T08:00:00Z'), ('platform', '2026-12-31T15:59:42Z'), ('reel', '2026-12-31T15:59:30Z'), ('windows', '2026-12-31T16:00:15Z'), ('globe', '2026-12-22'),
                            ('galaxy', '2027-01-01T12:00:14Z'), ('sweep', '2027-01-01T09:00:24Z'),
                            ('return', '2026-12-31T16:00:38Z')]:
             yield dict(name=f'perf-{kind}-{name}', width=width, height=height, dpr=dpr,
@@ -219,7 +274,7 @@ def run_python(cases):
 
 
 def run_browser(cases, profile):
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import sync_playwright, TimeoutError as playwright_timeout
     errors = []
 
     def report(message):
@@ -231,6 +286,7 @@ def run_browser(cases, profile):
             profile, channel='msedge', headless=True, args=ARGS, device_scale_factor=cases[0].get('dpr', 1))
         def new_page():
             page = browser.new_page()
+            page.bring_to_front()
             page.on('pageerror', report)
             page.on('console', lambda m: report(m.text) if m.type == 'error' else None)
             return page
@@ -252,6 +308,8 @@ def run_browser(cases, profile):
                     item['url'] = (ROOT / 'index.html').as_uri() + '?' + item['url'].split('?')[1]
                 page.goto(job['url'])
             page.wait_for_function('window.__ready === true', timeout=15000)
+            if job['name'].startswith('custom-'):
+                page.evaluate(GUIDE, job['name'])
             if job['name'].startswith('detail-'):
                 page.evaluate(DETAIL, job['name'])
             if job['name'].endswith('-E+50'):
@@ -269,7 +327,14 @@ def run_browser(cases, profile):
                 if job['name'].endswith('-mini'):
                     page.locator('#mini').screenshot(path=job['path'])
                 else:
-                    page.screenshot(path=job['path'])
+                    try:
+                        page.screenshot(path=job['path'], timeout=8000)
+                    except playwright_timeout as exc:
+                        if '1909' in str(exc):
+                            raise
+                        print('Reactivating timed-out tab:', job['name'])
+                        page.bring_to_front()
+                        page.screenshot(path=job['path'], timeout=10000)
         browser.close()
     return int(bool(errors))
 
@@ -278,13 +343,14 @@ def run_browser(cases, profile):
 # runner still serves the same HTML, supplies every case and builds both sheets.
 NODE = r"""
 const {chromium}=require('playwright');
-const {cases,args,profile,seek,checkSky,detail}=JSON.parse(require('fs').readFileSync(0,'utf8'));
+const {cases,args,profile,seek,checkSky,detail,guide}=JSON.parse(require('fs').readFileSync(0,'utf8'));
 (async()=>{
  const b=await chromium.launchPersistentContext(profile,{channel:'msedge',headless:true,args,deviceScaleFactor:cases[0].dpr||1});
  try{
   const error=m=>{console.error(m);process.exitCode=1};
   async function newPage(){
     const page=await b.newPage();
+    await page.bringToFront();
     page.on('pageerror',error);
     page.on('console',m=>{if(m.type()==='error')error(m.text())});
     return page;
@@ -300,6 +366,7 @@ const {cases,args,profile,seek,checkSky,detail}=JSON.parse(require('fs').readFil
     await p.close();p=await newPage();await p.setViewportSize({width,height});await p.goto(file);
    }
    await p.waitForFunction(()=>window.__ready===true,null,{timeout:15000});
+   if(name.startsWith('custom-'))await p.evaluate('('+guide+')('+JSON.stringify(name)+')');
    if(name.startsWith('detail-'))await p.evaluate('('+detail+')('+JSON.stringify(name)+')');
    if(name.endsWith('-E+50'))await p.evaluate('('+checkSky+')()');
    if(name.includes('-zoom-'))await p.evaluate('('+seek+')('+Math.round(Number(name.split('-zoom-')[1])*1000)+')');
@@ -309,7 +376,12 @@ const {cases,args,profile,seek,checkSky,detail}=JSON.parse(require('fs').readFil
     await p.waitForFunction(()=>window.__stats.medianMs>0,null,{timeout:15000});
     console.log(name,await p.evaluate(()=>window.__stats));
    }else if(name.endsWith('-mini'))await p.locator('#mini').screenshot({path});
-   else await p.screenshot({path});
+   else try{await p.screenshot({path,timeout:8000})}
+   catch(e){
+    if(e.name!=='TimeoutError'||String(e).includes('1909'))throw e;
+    console.log('Reactivating timed-out tab:',name);
+    await p.bringToFront();await p.screenshot({path,timeout:10000});
+   }
   }
  }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
@@ -322,7 +394,8 @@ def sheet(kind, cases=None):
         width, height, cols = (216, 468, 6) if kind == 'globe-mobile' else (448, 252, 5)
         width, height, cols = {
             'scenery': (576, 324, 3), 'scenery-mobile': (312, 675, 3),
-            'sweep': (440, 248, 5), 'detail': (640, 360, 1)
+            'sweep': (440, 248, 5), 'detail': (640, 360, 1), 'departure': (448, 252, 5), 'arrival-desktop': (408, 230, 6),
+            'arrival-mobile': (216, 468, 6), 'flyby': (448, 252, 5)
         }.get(kind, (width, height, cols))
         entries = [(job['label'], job['path']) for job in cases]
     else:
@@ -355,7 +428,7 @@ def sheet(kind, cases=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', choices=['cover', 'people', 'stations', 'globe', 'scenery'], nargs='?', help='generate the cover, passenger guides, station, globe or scenery sheets')
+    parser.add_argument('target', choices=['cover', 'people', 'stations', 'globe', 'scenery', 'arrival'], nargs='?', help='generate the arrival, window, station, globe and scenery sheets or cover')
     parser.add_argument('--only', choices=SIZES, help='capture just one viewport and its sheet')
     options = parser.parse_args()
     cover = options.target == 'cover'
@@ -371,7 +444,8 @@ def main():
         stations = options.target == 'stations'
         globe = options.target == 'globe'
         scenery = options.target == 'scenery'
-        cases = list(scenery_jobs(base) if scenery else globe_jobs(base, kinds) if globe else
+        arrival = options.target == 'arrival'
+        cases = list(arrival_jobs(base) if arrival else scenery_jobs(base) if scenery else globe_jobs(base, kinds) if globe else
                      station_jobs(base) if stations else jobs(base, kinds, cover, people))
         try:
             import playwright.sync_api  # noqa: F401
@@ -387,9 +461,9 @@ def main():
                 with edge_profile() as profile:
                     return subprocess.run(['node', '-e', NODE], env=env, cwd=ROOT, input=json.dumps(
                         dict(cases=batch, args=ARGS, profile=profile, seek=SEEK, checkSky=CHECK_SKY,
-                             detail=DETAIL)), encoding='utf-8').returncode
+                             detail=DETAIL, guide=GUIDE)), encoding='utf-8').returncode
 
-        if stations or globe or scenery:
+        if stations or globe or scenery or arrival:
             with ThreadPoolExecutor(max_workers=4) as pool:
                 status = sum(pool.map(capture, [cases[i::4] for i in range(4)]))
         elif options.target:
@@ -418,6 +492,15 @@ def main():
         return int(size >= 900_000)
     if people:
         return 0
+    if arrival:
+        groups = ('arrival-desktop', 'arrival-mobile', 'flyby', 'departure', 'windows-custom')
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            tasks = []
+            for group in groups:
+                batch = [job for job in cases if job['group'] == group]
+                tasks.append(pool.submit(custom_sheet, batch) if group == 'windows-custom'
+                             else pool.submit(sheet, group, batch))
+            return int(any(task.result() for task in tasks))
     if scenery:
         return int(any([sheet(group, [job for job in cases if job['group'] == group])
                         for group in ('scenery', 'scenery-mobile', 'sweep', 'detail')]))
