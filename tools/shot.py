@@ -1,7 +1,9 @@
 """Headless Edge storyboard and uncapped 1080p frame timing. Run from any directory."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
+import msvcrt
 import os
 import subprocess
 import threading
@@ -191,7 +193,32 @@ def jobs(base, kinds, cover, people):
                        url=base + 'place=Asia/Shanghai&mute&q=high&now=' + date)
 
 
+@contextmanager
+def edge_profile():
+    """Lend a reusable Edge profile, one per concurrent browser.
+
+    Never launch Edge with a throwaway profile: each new profile makes Edge probe the Windows
+    account with a blank password, and ten probes in ten minutes lock that account.
+    """
+    home = OUT / '.edge' / os.environ.get('USERNAME', 'user')
+    home.mkdir(parents=True, exist_ok=True)
+    for slot in range(16):
+        with open(home / f'{slot}.lock', 'w') as handle:
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                continue
+            yield str(home / f'profile-{slot}')
+            return
+    raise RuntimeError('No free Edge profile')
+
+
 def run_python(cases):
+    with edge_profile() as profile:
+        return run_browser(cases, profile)
+
+
+def run_browser(cases, profile):
     from playwright.sync_api import sync_playwright
     errors = []
 
@@ -200,9 +227,10 @@ def run_python(cases):
         print(message, flush=True)
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(channel='msedge', headless=True, args=ARGS)
+        browser = p.chromium.launch_persistent_context(
+            profile, channel='msedge', headless=True, args=ARGS, device_scale_factor=cases[0].get('dpr', 1))
         def new_page():
-            page = browser.new_page(device_scale_factor=cases[0].get('dpr', 1))
+            page = browser.new_page()
             page.on('pageerror', report)
             page.on('console', lambda m: report(m.text) if m.type == 'error' else None)
             return page
@@ -250,13 +278,13 @@ def run_python(cases):
 # runner still serves the same HTML, supplies every case and builds both sheets.
 NODE = r"""
 const {chromium}=require('playwright');
-const {cases,args,seek,checkSky,detail}=JSON.parse(require('fs').readFileSync(0,'utf8'));
+const {cases,args,profile,seek,checkSky,detail}=JSON.parse(require('fs').readFileSync(0,'utf8'));
 (async()=>{
- const b=await chromium.launch({channel:'msedge',headless:true,args});
+ const b=await chromium.launchPersistentContext(profile,{channel:'msedge',headless:true,args,deviceScaleFactor:cases[0].dpr||1});
  try{
   const error=m=>{console.error(m);process.exitCode=1};
   async function newPage(){
-    const page=await b.newPage({deviceScaleFactor:cases[0].dpr||1});
+    const page=await b.newPage();
     page.on('pageerror',error);
     page.on('console',m=>{if(m.type()==='error')error(m.text())});
     return page;
@@ -356,8 +384,10 @@ def main():
                 env.setdefault('NODE_PATH', str(modules))
 
             def capture(batch):
-                return subprocess.run(['node', '-e', NODE], env=env, cwd=ROOT, input=json.dumps(
-                    dict(cases=batch, args=ARGS, seek=SEEK, checkSky=CHECK_SKY, detail=DETAIL)), encoding='utf-8').returncode
+                with edge_profile() as profile:
+                    return subprocess.run(['node', '-e', NODE], env=env, cwd=ROOT, input=json.dumps(
+                        dict(cases=batch, args=ARGS, profile=profile, seek=SEEK, checkSky=CHECK_SKY,
+                             detail=DETAIL)), encoding='utf-8').returncode
 
         if stations or globe or scenery:
             with ThreadPoolExecutor(max_workers=4) as pool:
